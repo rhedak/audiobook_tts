@@ -82,11 +82,32 @@ in `speaker_tags/samples/`. Then ask which candidate each character gets, with
 AskUserQuestion, using the candidate labels as options. The author can also let
 the agent choose, with a review list in `decisions.md`.
 
-Copy the chosen designs into `voices.json`, then lock every voice:
+Record a seed for every sample and reference, so they can be reproduced. In
+`candidates.json`, each candidate gets a `"seed"` next to its design (use a
+fixed number per candidate, and note the seed in `decisions.md`). Pass the seed
+on the command line:
+
+```bash
+audiobook-build <story> --samples --seed 1234
+```
+
+Copy the chosen designs into `voices.json`, keeping the seed with each design,
+then lock every voice:
 
 ```bash
 audiobook-build <story> --clone-voices
 ```
+
+Locking saves each reference clip as `voices/<Speaker>.ref.mp3`. Commit the
+reference clips and seeds, and do not commit `voices/*.pt`: those prompts are
+rebuilt from the clips with `--clone-voices`.
+
+If a seed is missing or the sample does not match on a rerun, the samples are
+not reproducible. Say so in the summary and do not call the voices final.
+
+> Until the seed and reference-clip support lands in `audiobook-build`, these
+> flags do not exist yet. Check `audiobook-build --help` for `--seed` first, and
+> if it is absent, tell the author that the samples cannot be reproduced.
 
 Locking is required for omnivoice. Without it each paragraph re-samples the
 voice, and the voice drifts after each pause. The builder warns about any
