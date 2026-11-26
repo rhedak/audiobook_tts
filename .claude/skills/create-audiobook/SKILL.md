@@ -117,7 +117,11 @@ unlocked speaker.
 
 Follow the audiobook-speakers skill, Steps 3 and 4, for the chapters: the ops
 files, the ambiguous lines (ask the author which mode they want), and the
-homograph list. Do not change the prose.
+homograph list. Do not change the prose. Then run its "Check the tags for
+missed narration" step, and do not build until every flagged line is either
+fixed or noted in `decisions.md`. Unquoted narration under a speaker's tag is
+read in that speaker's voice, so this check is what keeps the Narrator's
+voice coming back after each speech.
 
 ## Step 4: Build
 

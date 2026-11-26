@@ -132,6 +132,42 @@ uv run --no-project python scripts/tag_speakers.py <story>/chapters/chNN_name.md
 It fails, and writes nothing, if an anchor is missing or if any word changed.
 Fix the ops file and run again.
 
+### Check the tags for missed narration
+
+The builder reads a paragraph in the voice of the last tag above it, until the
+next tag. A narration paragraph with no quotation marks, left under a speaker's
+tag, is therefore spoken in that speaker's voice. Every ops file needs this
+check before the build. Run it on the tagged chapters:
+
+```bash
+uv run --no-project python - <story>/speaker_tags <<'EOF'
+import sys
+from pathlib import Path
+from audiobook_tts.build import plan_utterances, NARRATOR_SPEAKER
+for path in sorted(Path(sys.argv[1]).glob("ch[0-9][0-9]_*.md")):
+    for u in plan_utterances(path.read_text(encoding="utf-8")):
+        if u.speaker not in (NARRATOR_SPEAKER, "") and '"' not in u.text:
+            print(f"{path.name}  [{u.speaker}] no quotes: {u.text[:80]!r}")
+        if u.speaker == NARRATOR_SPEAKER and '"' in u.text:
+            print(f"{path.name}  [Narrator] has quotes: {u.text[:80]!r}")
+EOF
+```
+
+For each line it prints:
+
+- **Unquoted narration under a speaker** (the usual case): add an anchor to the
+  ops file that gives the paragraph's first words to `Narrator`. If the next
+  quoted line belongs to the speaker again, add an anchor that gives that line
+  back to the speaker, since the Narrator tag covers everything until then. Run
+  the script again and check.
+- **Unquoted speech on purpose** (a chant, a one-word answer such as "Still
+  here."): leave it, and note it in `decisions.md` so the author can confirm.
+- **Quoted speech in the Narrator's voice**: usually a missing speaker anchor.
+  If the Narrator is right (a quoted sign or title), leave it and note it.
+
+Do not build the audiobook until this check comes back with only the lines
+noted in `decisions.md`.
+
 ### Ambiguous lines
 
 A line is ambiguous when its speaker is not clear from the text (a chorus, an
