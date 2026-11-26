@@ -15,6 +15,7 @@ differ from ``qwen-tts`` and ``chatterbox-tts``.
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from pydub import AudioSegment
@@ -79,6 +80,16 @@ class OmniVoiceEngine(LocalEngine):
             fields = torch.load(path, map_location="cpu", weights_only=False)
             self._prompts[path] = VoiceClonePrompt(**fields)
         return self._prompts[path]
+
+    async def synthesize_seeded(self, text: str, voice: str, seed: int) -> AudioSegment:
+        """Like ``synthesize``, but the same text, voice and seed give the same audio."""
+        return await asyncio.to_thread(self._generate_seeded, text, voice, seed)
+
+    def _generate_seeded(self, text: str, voice: str, seed: int) -> AudioSegment:
+        import torch
+
+        torch.manual_seed(seed)
+        return self._generate(text, voice)
 
     def _generate(self, text: str, voice: str) -> AudioSegment:
         model = self._load()
