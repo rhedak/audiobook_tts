@@ -123,6 +123,22 @@ fixed or noted in `decisions.md`. Unquoted narration under a speaker's tag is
 read in that speaker's voice, so this check is what keeps the Narrator's
 voice coming back after each speech.
 
+Then run the dialogue check, which catches the opposite fault: a quoted line that
+sits under the Narrator's tag, or quoted speech mixed with narration under one
+speaker's tag. It does not change any file:
+
+```bash
+python3 scripts/check_dialogue_tags.py <story>
+```
+
+It lists each flagged paragraph with its line number and exits 1 when anything
+is flagged. Fix each one in the ops file, rerun `tag_speakers.py`, and check
+again. Quoted names and shouted words under the Narrator (such as "Malfoy,
+Draconia!") are exempt. A narrator quoting a phrase, such as "we'll see", can be
+allowed by listing the phrase, one per line, in `<story>/speaker_tags/narration_quotes.txt`,
+once it has been checked. Ask the author about any speaker the text does not
+name, rather than guessing.
+
 ## Step 4: Build
 
 Single narrator:
