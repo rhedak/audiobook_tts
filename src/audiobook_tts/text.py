@@ -117,6 +117,31 @@ def parse_segments(content: str) -> list[str]:
 _TAG_LINE_RE = re.compile(r"^\[\[([^\[\]]+)\]\]$")
 
 
+# Emotion levels an engine accepts (Chatterbox's "exaggeration"; 0.5 is neutral).
+EMOTION_RANGE = (0.0, 2.0)
+
+
+def parse_emotion(value: object) -> float:
+    """Check an emotion level from a tag or a JSON file and return it as a float."""
+    low, high = EMOTION_RANGE
+    try:
+        level = float(value)
+    except (TypeError, ValueError):
+        level = None
+    if level is None or not low <= level <= high:
+        raise ValueError(f"emotion must be a number from {low:g} to {high:g}, not {value!r}")
+    return level
+
+
+def parse_tag(tag: str) -> tuple[str, float | None]:
+    """Split a tag's content into the speaker and an optional emotion level.
+
+    ``"Mara"`` gives ``("Mara", None)``; ``"Mara|0.8"`` gives ``("Mara", 0.8)``.
+    """
+    name, bar, level = tag.partition("|")
+    return name.strip(), parse_emotion(level.strip()) if bar else None
+
+
 @dataclass(frozen=True)
 class Block:
     """One unit of chapter Markdown, in reading order.

@@ -15,7 +15,7 @@ publication.
 
 import re
 
-from audiobook_tts.text import apply_pronunciations, md_to_tts_text, normalize_unicode
+from audiobook_tts.text import apply_pronunciations, md_to_tts_text, normalize_unicode, parse_tag
 
 # Speaker tags mark a voice switch: a line containing only ``[[Name]]``.
 SPEAKER_TAG_RE = re.compile(r"^\[\[([^\[\]]+)\]\]$")
@@ -41,7 +41,8 @@ def split_speaker_segments(
         if match:
             if current_lines:
                 raw_segments.append((current_speaker, current_lines))
-            current_speaker = match.group(1).strip()
+            # An emotion level ("[[Name|0.8]]") is not part of the name.
+            current_speaker = parse_tag(match.group(1))[0]
             current_lines = []
             continue
         current_lines.append(line)

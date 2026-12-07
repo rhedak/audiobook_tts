@@ -11,11 +11,13 @@ Usage:
 ``ops.json`` is a list of objects:
     {"at": "\\"Fair question,\\"", "speaker": "Gero"}
     {"at": "Still here.", "speaker": "Sister", "n": 2}
+    {"at": "\\"Run!\\"", "speaker": "Gero", "emotion": 0.9}
 
 ``at`` is exact text that starts a new speaker's segment. It must occur at
 least ``n`` times in the chapter (default: the first). Ops are applied in text
-order. A tag is skipped when the speaker is already talking, so repeating the
-narrator is harmless.
+order. A tag is skipped when the speaker is already talking at that level, so
+repeating the narrator is harmless. ``emotion`` writes ``[[Gero|0.9]]``, which
+holds until the next tag (Chatterbox only).
 
 The script fails, and writes nothing, unless:
 - every anchor is found and no two anchors share a position;
@@ -54,6 +56,8 @@ def tag(source: str, ops: list[dict]) -> tuple[str, list[tuple[int, str]]]:
         if source.count(at) < n:
             raise ValueError(f"anchor not found ({n}x needed): {at!r}")
         pos = _find_nth(source, at, n)
+        if "emotion" in op:
+            speaker = f"{speaker}|{op['emotion']}"
         positions.append((pos, speaker))
 
     positions.sort(key=lambda p: p[0])

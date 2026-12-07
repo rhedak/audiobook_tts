@@ -44,6 +44,8 @@ class Engine(ABC):
     name: str
     #: Voice used when the caller does not pick one.
     default_voice: str
+    #: Whether ``synthesize`` takes an ``emotion`` level.
+    supports_emotion: bool = False
 
     @abstractmethod
     async def synthesize(self, text: str, voice: str) -> AudioSegment:

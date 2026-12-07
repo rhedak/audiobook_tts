@@ -13,8 +13,11 @@ Story folder layout (every path is relative to the story folder)::
     audiobook/                      output: one MP3 per chapter (rebuilt on --force)
 
 ``voices.json`` looks like this, with one entry per speaker. A ``design`` is an
-engine voice-design string (OmniVoice) or an engine voice name (edge). A relative
-``.pt`` path is a clone prompt inside the story folder::
+engine voice-design string (OmniVoice), an engine voice name (edge), or for
+chatterbox the path of a reference recording (``"default"`` for the bundled
+voice). A relative ``.pt`` path is a clone prompt inside the story folder.
+Chatterbox voices may add ``"emotion"`` (0 to 2, neutral 0.5), and a
+``[[Name|0.8]]`` tag overrides it for one passage::
 
     {"engine": "omnivoice",
      "voices": {"Narrator": {"design": "voices/Narrator.pt"},
@@ -25,7 +28,7 @@ Usage::
     audiobook-build <story> [--speakers] [--voice VOICE] [--chapter C] [--force]
                     [--album TITLE] [--author NAME] [--no-heteronyms]
     audiobook-build <story> --samples [--seed N]        # one clip per candidate voice
-    audiobook-build <story> --clone-voices [--seed N]   # lock each design-string voice
+    audiobook-build <story> --clone-voices [--seed N]   # lock each unlocked voice
 
 ``--speakers`` builds from the tagged chapters, one voice per speaker. Without
 it, the chapters are read in the Narrator's voice. ``--voice`` overrides the
@@ -50,8 +53,9 @@ from pydub import AudioSegment
 from audiobook_tts.build import build_chapter
 from audiobook_tts.chapters import chapter_files, select_chapter
 from audiobook_tts.engines import get_engine
+from audiobook_tts.engines.chatterbox import DEFAULT_VOICES
 from audiobook_tts.heteronyms import apply_heteronyms
-from audiobook_tts.text import apply_pronunciations
+from audiobook_tts.text import apply_pronunciations, parse_emotion
 
 NARRATOR = "Narrator"
 TAGS_DIR = "speaker_tags"
@@ -67,11 +71,22 @@ SAMPLE_TEXT = (
 )
 
 
+def _resolve_design(story: Path, engine: str, design: str) -> str:
+    """Make a file-based voice path absolute, inside the story folder.
+
+    ``.pt`` clone prompts are files for every engine. For chatterbox, anything
+    but the bundled voice is a file too: a reference recording.
+    """
+    if design.endswith(".pt") or (engine == "chatterbox" and design not in DEFAULT_VOICES):
+        return str(story / Path(design).expanduser())
+    return design
+
+
 def _load_voices(story: Path) -> tuple[str, dict[str, str]]:
     """Read speaker_tags/voices.json: the engine name and each speaker's voice.
 
-    A relative ``.pt`` design is resolved inside the story folder, so a story
-    keeps its own clone prompts.
+    A relative file design is resolved inside the story folder, so a story
+    keeps its own clone prompts and reference recordings.
     """
     path = story / TAGS_DIR / "voices.json"
     if not path.is_file():
@@ -90,16 +105,34 @@ def _load_voices(story: Path) -> tuple[str, dict[str, str]]:
         design = entry.get("design", "")
         if not design:
             raise SystemExit(f"{path}: '{speaker}' has no design")
-        if design.endswith(".pt"):
-            design = str(story / design)
-        elif engine == "omnivoice":
+        if engine == "omnivoice" and not design.endswith(".pt"):
             print(
                 f"warning: '{speaker}' is a design string, so its voice drifts between "
                 "paragraphs; run --clone-voices to lock it",
                 file=sys.stderr,
             )
-        resolved[speaker] = design
+        resolved[speaker] = _resolve_design(story, engine, design)
     return engine, resolved
+
+
+def _emotion(entry: object, what: str) -> float | None:
+    """The optional ``"emotion"`` level of a voice or candidate entry."""
+    if not isinstance(entry, dict) or entry.get("emotion") is None:
+        return None
+    try:
+        return parse_emotion(entry["emotion"])
+    except ValueError as exc:
+        raise SystemExit(f"{what}: {exc}") from None
+
+
+def _load_emotions(story: Path) -> dict[str, float]:
+    """Each speaker's emotion level from voices.json, where one is set."""
+    data = json.loads((story / TAGS_DIR / "voices.json").read_text(encoding="utf-8"))
+    levels = {
+        speaker: _emotion(entry, f"voice {speaker!r}")
+        for speaker, entry in data.get("voices", {}).items()
+    }
+    return {speaker: level for speaker, level in levels.items() if level is not None}
 
 
 def _load_pronunciations(story: Path) -> dict[str, str]:
@@ -121,20 +154,25 @@ def _design_and_seed(entry: object, default_seed: int | None) -> tuple[str, int 
     return str(entry), default_seed
 
 
-async def _synthesize(engine, text: str, design: str, seed: int | None, what: str):
+async def _synthesize(
+    engine, text: str, design: str, seed: int | None, what: str, emotion: float | None = None
+):
     """Synthesize with a fixed seed when the engine supports one.
 
-    Engines without seeding (edge, kokoro, ...) ignore the seed. For OmniVoice a
-    missing seed is an error, because the audio could not be reproduced.
+    Engines without seeding (edge, kokoro, ...) ignore the seed. For OmniVoice and
+    Chatterbox a missing seed is an error, because the audio could not be reproduced.
     """
     if not hasattr(engine, "synthesize_seeded"):
         return await engine.synthesize(text, design)
+    options = {}
+    if emotion is not None and getattr(engine, "supports_emotion", False):
+        options["emotion"] = emotion
     if seed is None:
         raise SystemExit(
             f"{what} has no seed; add \"seed\" to it or pass --seed N, "
             "so the audio can be reproduced"
         )
-    return await engine.synthesize_seeded(text, design, seed)
+    return await engine.synthesize_seeded(text, design, seed, **options)
 
 
 def _candidate_text(entry: object, story: Path) -> str:
@@ -151,7 +189,7 @@ def build_samples(story: Path, seed: int | None = None) -> None:
     """Write one clip per candidate voice to speaker_tags/samples/.
 
     Reads speaker_tags/candidates.json: {"engine": ..., "candidates": {label: design}},
-    where a candidate may also be {"design": ..., "seed": N}. ``--seed`` sets the
+    where a candidate may also be {"design": ..., "seed": N, "emotion": 0.7}. ``--seed`` sets the
     seed for candidates without one. Each clip's design and seed are listed in
     samples/seeds.json so the sample can be made again.
     """
@@ -171,10 +209,16 @@ def build_samples(story: Path, seed: int | None = None) -> None:
         for label, entry in candidates.items():
             design, cand_seed = _design_and_seed(entry, seed)
             text = _candidate_text(entry, story)
-            audio = await _synthesize(engine, text, design, cand_seed, f"candidate {label!r}")
+            voice = _resolve_design(story, engine.name, design)
+            level = _emotion(entry, f"candidate {label!r}")
+            audio = await _synthesize(
+                engine, text, voice, cand_seed, f"candidate {label!r}", level
+            )
             out = out_dir / f"{label}.mp3"
             audio.export(str(out), format="mp3")
             used[label] = {"design": design, "seed": cand_seed, "text": text}
+            if level is not None:
+                used[label]["emotion"] = level
             print(f"  wrote {out} (seed {cand_seed})")
 
     asyncio.run(run())
@@ -183,8 +227,14 @@ def build_samples(story: Path, seed: int | None = None) -> None:
     )
 
 
+def _json_string(value: str) -> str:
+    """A regex for *value* as a JSON string, with or without ``\\u`` escapes."""
+    forms = {json.dumps(value), json.dumps(value, ensure_ascii=False)}
+    return "(?:" + "|".join(re.escape(form) for form in sorted(forms)) + ")"
+
+
 def build_clone_prompts(story: Path, seed: int | None = None) -> None:
-    """Lock every design-string voice to a saved clone prompt in voices/.
+    """Lock every unlocked voice to a saved clone prompt in voices/.
 
     A design string is sampled again for every call, so the voice drifts after
     each pause. A clone prompt keeps one voice throughout. The reference clip is
@@ -192,6 +242,9 @@ def build_clone_prompts(story: Path, seed: int | None = None) -> None:
     a fresh synthesis with the voice's ``"seed"`` (or ``--seed``). voices.json is
     updated to point at the prompts; the reference's seed and source are written
     to voices/references.json.
+
+    A chatterbox design is already a reference recording, so the prompt is made
+    from that file, with no sample or seed. Its bundled voice needs no prompt.
     """
     path = story / TAGS_DIR / "voices.json"
     text = path.read_text(encoding="utf-8")
@@ -224,6 +277,9 @@ def build_clone_prompts(story: Path, seed: int | None = None) -> None:
             design, voice_seed = _design_and_seed(entry, seed)
             if not design or design.endswith(".pt"):
                 continue
+            recording = engine.name == "chatterbox"
+            if recording and design in DEFAULT_VOICES:
+                continue
             ref_wav = tmp / f"{speaker}.wav"
             # A voice can name its sample ("sample": "ron_D"). Without that, the sample is
             # found by design string, which is ambiguous when two candidates share a design.
@@ -231,7 +287,15 @@ def build_clone_prompts(story: Path, seed: int | None = None) -> None:
             if label is None:
                 label = label_by_design.get(design)
             sample = story / TAGS_DIR / "samples" / f"{label}.mp3"
-            if label and sample.is_file():
+            if recording:
+                # Clone the recording itself, not a sample synthesized from it.
+                ref_wav = Path(_resolve_design(story, engine.name, design))
+                if not ref_wav.is_file():
+                    raise SystemExit(f"{path}: '{speaker}': no recording {ref_wav}")
+                ref_text = ""
+                source = "recording"
+                ref_seed = None
+            elif label and sample.is_file():
                 AudioSegment.from_file(sample).export(ref_wav, format="wav")
                 source = f"sample {label}"
                 # The seed and text the sample was actually made with, from samples/seeds.json.
@@ -249,13 +313,19 @@ def build_clone_prompts(story: Path, seed: int | None = None) -> None:
             out = out_dir / f"{speaker}.pt"
             engine.save_clone_prompt(str(ref_wav), ref_text, str(out))
             rel = f"{VOICES_DIR}/{speaker}.pt"
-            # Targeted replacement keeps voices.json's layout; the design must be unique.
-            needle = f'"design": {json.dumps(design)}'
-            if text.count(needle) != 1:
-                raise SystemExit(f"{path}: design of '{speaker}' is not unique; edit by hand")
-            text = text.replace(needle, f'"design": {json.dumps(rel)}', 1)
+            # Targeted replacement keeps voices.json's layout. It is scoped to the
+            # speaker's own entry, because speakers may share a design.
+            entry_design = re.compile(
+                rf'({_json_string(speaker)}\s*:\s*\{{[^{{}}]*?"design"\s*:\s*){_json_string(design)}'
+            )
+            text, found = entry_design.subn(
+                lambda m: m.group(1) + json.dumps(rel), text, count=1
+            )
+            if not found:
+                raise SystemExit(f"{path}: cannot find the design of '{speaker}'; edit by hand")
             references[speaker] = {"design": design, "seed": ref_seed, "source": source}
-            print(f"  {speaker}: {rel} (from {source}, seed {ref_seed})")
+            seeded = "" if ref_seed is None else f", seed {ref_seed}"
+            print(f"  {speaker}: {rel} (from {source}{seeded})")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     path.write_text(text, encoding="utf-8")
@@ -299,6 +369,7 @@ async def build_story(
     engine = get_engine(engine_name)
     narrator_voice = voice or voices[NARRATOR]
     pronunciations = _load_pronunciations(story)
+    emotions = _load_emotions(story)
 
     if speakers:
         chapters_dir = story / TAGS_DIR
@@ -353,6 +424,7 @@ async def build_story(
                 default_speaker=NARRATOR if speakers else "",
                 engine=engine,
                 heteronyms=heteronyms,
+                speaker_emotions=emotions,
                 cover_image=cover,
                 force=force,
                 album=album,
@@ -390,7 +462,7 @@ def main(argv: list[str] | None = None) -> None:
         "--seed",
         type=int,
         help="seed for --samples and --clone-voices (an entry's own seed wins); "
-        "OmniVoice needs one so the audio can be reproduced",
+        "OmniVoice and Chatterbox samples need one so the audio can be reproduced",
     )
     args = parser.parse_args(argv)
 

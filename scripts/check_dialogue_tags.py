@@ -30,7 +30,8 @@ import re
 import sys
 from pathlib import Path
 
-TAG = re.compile(r"^\[\[([^\]]+)\]\]\s*$")
+# The optional "|0.8" is an emotion level, not part of the speaker's name.
+TAG = re.compile(r"^\[\[([^\]|]+)(?:\|[^\]]*)?\]\]\s*$")
 # Quoted names and shouted words, such as the Sorting Hat's calls.
 CALL = re.compile(r"^(?:[A-Z][a-z]+(?:, [A-Z][a-z]+)*|[A-Z ]+)[.!]?$")
 

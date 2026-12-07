@@ -100,6 +100,43 @@ await build_all(
 
 Only clone a voice you have the right to use.
 
+### Chatterbox voices
+
+Install with `uv sync --extra chatterbox --extra heteronyms`. Chatterbox clones
+recordings and has no voice design. A `design` in `voices.json` is one of:
+
+- `"default"`: the bundled voice.
+- `"refs/mara.wav"`: a reference recording in the story folder. The model uses
+  about its first 10 seconds.
+- `"voices/Mara.pt"`: a saved clone prompt, which
+  `audiobook-build <story> --clone-voices` makes from the recording.
+
+#### Emotion level
+
+Chatterbox can make a line more or less expressive: 0.5 is neutral, higher is
+more dramatic, and the range is 0 to 2. Set it per voice in `voices.json`:
+
+```json
+{"design": "voices/Mara.pt", "emotion": 0.7}
+```
+
+Or for one passage with a tag, which holds until the next tag:
+
+```
+[[Mara|1.0]]
+
+"Run!"
+```
+
+The tag's level applies to the character's words, not to the narrator's "she
+said". In `candidates.json`, give the same recording different `"emotion"`
+values to compare them with `--samples`. Other engines ignore the levels.
+
+`--samples` works as for OmniVoice, with recordings as the candidates, and needs
+a seed. Long paragraphs are spoken a few sentences at a time, because the model
+cuts off after about 40 seconds. Prompts are specific to an engine: an OmniVoice
+`.pt` does not load in Chatterbox.
+
 ## Development
 
 Requires `ffmpeg` on your PATH (MP3 export shells out to it; on macOS

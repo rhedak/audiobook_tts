@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `chatterbox` engine works with `audiobook-build`: reference recordings inside
+  the story folder, `.pt` clone prompts (`--clone-voices`) and seeded
+  `--samples`. New `exaggeration` and `cfg_weight` options.
+- Emotion level for Chatterbox: `"emotion"` per voice in `voices.json` or per
+  candidate, and `[[Name|0.8]]` tags for one passage.
+- Fixed in the `chatterbox` engine: the bundled voice kept the last cloned voice,
+  and long paragraphs were cut off.
 - `omnivoice` engine (OmniVoice 0.2.0): voice design from attributes, or a saved
   clone prompt per character. Optional extra `omnivoice`. Lives in its own
   environment; `uv.lock` records it as conflicting with `qwen` and `chatterbox`.

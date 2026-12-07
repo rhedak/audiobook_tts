@@ -34,6 +34,7 @@ from audiobook_tts.text import (
     is_speakable,
     normalize_unicode,
     parse_blocks,
+    parse_tag,
 )
 
 # Silence before a paragraph, by the blank source lines before it: one is a
@@ -65,6 +66,7 @@ async def build_chapter(
     track_total: int | None = None,
     engine: Engine | None = None,
     heteronyms: bool = False,
+    speaker_emotions: dict[str, float] | None = None,
 ) -> None:
     """Synthesize a single chapter Markdown file to MP3.
 
@@ -80,6 +82,10 @@ async def build_chapter(
 
     *engine* selects the TTS backend (default: edge-tts). *heteronyms* turns on
     context-aware respelling of words like "read" before synthesis.
+
+    *speaker_emotions* sets an emotion level per speaker, and a ``[[Name|0.8]]``
+    tag overrides it for one passage. Only engines with ``supports_emotion``
+    (Chatterbox) use either.
     """
     stem = path.stem
     out = out_dir / f"{stem}.mp3"
@@ -97,6 +103,8 @@ async def build_chapter(
     synth: Synth = engine.synthesize if engine is not None else synthesize
     audio = await _build_audio(
         content, voice, pronunciations, speaker_voices, default_speaker, synth, heteronyms,
+        speaker_emotions=speaker_emotions or {},
+        supports_emotion=getattr(engine, "supports_emotion", False),
     )
 
     if audio is None or len(audio) == 0:
@@ -152,6 +160,8 @@ class Utterance:
     speaker: str
     text: str
     pause_before_ms: int
+    #: Level set by the passage's tag (``[[Name|0.8]]``), else None.
+    emotion: float | None = None
 
 
 NARRATOR_SPEAKER = "Narrator"
@@ -201,12 +211,13 @@ def plan_utterances(content: str, default_speaker: str = "") -> list[Utterance]:
     """
     utterances: list[Utterance] = []
     speaker = default_speaker
+    emotion: float | None = None
     prev_speaker: str | None = None
     prev_heading = False
     scene_before = False
     for block in parse_blocks(content):
         if block.kind == "tag":
-            speaker = block.text
+            speaker, emotion = parse_tag(block.text)
             continue
         if block.kind == "scene":
             scene_before = True
@@ -233,7 +244,9 @@ def plan_utterances(content: str, default_speaker: str = "") -> list[Utterance]:
                     scene_before=scene_before,
                     speaker_changed=piece_speaker != prev_speaker,
                 )
-            utterances.append(Utterance(piece_speaker, piece_text, pause))
+            # A tag's level is the character's, not the narrator's attribution.
+            level = emotion if piece_speaker == speaker else None
+            utterances.append(Utterance(piece_speaker, piece_text, pause, level))
             prev_speaker = piece_speaker
         prev_heading = block.heading
         scene_before = False
@@ -248,6 +261,8 @@ async def _build_audio(
     default_speaker: str,
     synth: Synth,
     heteronyms: bool,
+    speaker_emotions: dict[str, float],
+    supports_emotion: bool,
 ) -> AudioSegment | None:
     """Synthesize a chapter paragraph by paragraph, with the pauses between.
 
@@ -258,6 +273,8 @@ async def _build_audio(
     utterances = plan_utterances(content, default_speaker)
     if not utterances:
         return None
+    if not supports_emotion and (speaker_emotions or any(u.emotion is not None for u in utterances)):
+        print("  note: this engine has no emotion control; the levels are ignored", file=sys.stderr)
 
     audio = AudioSegment.empty()
     for utt in utterances:
@@ -266,7 +283,13 @@ async def _build_audio(
         seg_voice = voice
         if speaker_voices is not None:
             seg_voice = speaker_voices.get(utt.speaker, voice)
-        audio += await synth(_prepare(utt.text, pronunciations, heteronyms), seg_voice)
+        # An unmapped speaker borrows the narrator's voice, and its level too.
+        mapped = speaker_voices is not None and utt.speaker in speaker_voices
+        level = utt.emotion
+        if level is None:
+            level = speaker_emotions.get(utt.speaker if mapped else default_speaker or NARRATOR_SPEAKER)
+        options = {"emotion": level} if supports_emotion and level is not None else {}
+        audio += await synth(_prepare(utt.text, pronunciations, heteronyms), seg_voice, **options)
     return audio if len(audio) > 0 else None
 
 
@@ -284,13 +307,14 @@ async def build_all(
     artist: str | None = None,
     engine: Engine | None = None,
     heteronyms: bool = False,
+    speaker_emotions: dict[str, float] | None = None,
 ) -> None:
     """Build all (or selected) chapters, collecting failures for reporting.
 
     *album* / *artist* are written to every chapter's ID3 tags; track
     numbers are assigned from each chapter's position in *chapters* (before
-    any *selector* filter), as ``n/total``. *engine* and *heteronyms* are
-    passed to every chapter (see ``build_chapter``).
+    any *selector* filter), as ``n/total``. *engine*, *heteronyms* and
+    *speaker_emotions* are passed to every chapter (see ``build_chapter``).
     """
     track_by_stem = {p.stem: i + 1 for i, p in enumerate(chapters)}
     track_total = len(chapters)
@@ -327,6 +351,7 @@ async def build_all(
                 track_total=track_total,
                 engine=engine,
                 heteronyms=heteronyms,
+                speaker_emotions=speaker_emotions,
             )
         except Exception as exc:  # noqa: BLE001 - reported and re-run per chapter
             failed.append(path.stem)

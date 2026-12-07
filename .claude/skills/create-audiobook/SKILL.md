@@ -42,8 +42,10 @@ skip a question only when the answer is already known from the request.
     names (such as `en-US-AndrewNeural`), there is no voice design, and it needs
     an internet connection.
   - `kokoro`: local and fast, with a fixed set of voices. No voice design.
-  - `qwen` or `chatterbox`: local voice cloning from a reference recording.
-    More setup, and they need their own extras.
+  - `chatterbox`: local voice cloning from reference recordings the author has
+    the right to use, plus one bundled voice. No voice design. Needs its own
+    extra.
+  - `qwen`: local, needs its own extra.
 - *Structure.* Single narrator (the chapters read in one voice) or multi-voice
   (dialogue in the character voices).
 - *Homographs.* Respell "read" (red or reed) and similar from context. Options:
@@ -53,7 +55,9 @@ skip a question only when the answer is already known from the request.
 
 For `omnivoice`, offer three designs that differ in gender and accent, plus a
 "describe my own" option. For `edge`, offer three voice names from the engine's
-list. For `kokoro`, list its voices. Ask for the narrator's voice only once.
+list. For `kokoro`, list its voices. For `chatterbox`, ask for a reference
+recording (put it in `<story>/refs/`) or offer the bundled voice (`"default"`).
+Ask for the narrator's voice only once.
 
 **Call 3: the book's metadata and cover**
 
@@ -112,6 +116,16 @@ not reproducible. Say so in the summary and do not call the voices final.
 Locking is required for omnivoice. Without it each paragraph re-samples the
 voice, and the voice drifts after each pause. The builder warns about any
 unlocked speaker.
+
+For `chatterbox`, each `design` is `"default"` or a recording path such as
+`"refs/mara.wav"`. Samples are optional (they need a seed). Run
+`audiobook-build <story> --clone-voices` to turn the recordings into prompts,
+and commit the recordings, not `voices/*.pt`.
+
+Chatterbox also has an emotion level (0 to 2, neutral 0.5). Ask the author
+whether any character should be more or less expressive and put `"emotion"` on
+that voice. For single passages, use `[[Name|0.9]]` tags (an `"emotion"` key in
+the tagging ops), and only where the author wants them.
 
 ## Step 3: Tag the speakers (multi-voice only)
 
