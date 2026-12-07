@@ -137,6 +137,16 @@ async def _synthesize(engine, text: str, design: str, seed: int | None, what: st
     return await engine.synthesize_seeded(text, design, seed)
 
 
+def _candidate_text(entry: object, story: Path) -> str:
+    """The text a candidate speaks: its own ``"text"`` if set, else the generic sample.
+
+    The text is run through the story's pronunciations and homograph respellings,
+    as the build is.
+    """
+    raw = entry.get("text", SAMPLE_TEXT) if isinstance(entry, dict) else SAMPLE_TEXT
+    return apply_heteronyms(apply_pronunciations(raw, _load_pronunciations(story)))
+
+
 def build_samples(story: Path, seed: int | None = None) -> None:
     """Write one clip per candidate voice to speaker_tags/samples/.
 
@@ -153,7 +163,6 @@ def build_samples(story: Path, seed: int | None = None) -> None:
     if not candidates:
         raise SystemExit(f"{path} has no 'candidates'")
     engine = get_engine(data.get("engine", "omnivoice"))
-    text = apply_heteronyms(apply_pronunciations(SAMPLE_TEXT, _load_pronunciations(story)))
     out_dir = story / TAGS_DIR / "samples"
     out_dir.mkdir(parents=True, exist_ok=True)
     used: dict[str, dict[str, object]] = {}
@@ -161,10 +170,11 @@ def build_samples(story: Path, seed: int | None = None) -> None:
     async def run() -> None:
         for label, entry in candidates.items():
             design, cand_seed = _design_and_seed(entry, seed)
+            text = _candidate_text(entry, story)
             audio = await _synthesize(engine, text, design, cand_seed, f"candidate {label!r}")
             out = out_dir / f"{label}.mp3"
             audio.export(str(out), format="mp3")
-            used[label] = {"design": design, "seed": cand_seed}
+            used[label] = {"design": design, "seed": cand_seed, "text": text}
             print(f"  wrote {out} (seed {cand_seed})")
 
     asyncio.run(run())
@@ -197,11 +207,15 @@ def build_clone_prompts(story: Path, seed: int | None = None) -> None:
     label_by_design: dict[str, str] = {}
     for label, entry in candidates.items():
         label_by_design.setdefault(_design_and_seed(entry, None)[0], label)
-    references: dict[str, dict[str, object]] = {}
+    # Keep the entries of speakers locked earlier: a run that locks only some voices must not drop the rest.
+    refs_path = story / VOICES_DIR / "references.json"
+    references: dict[str, dict[str, object]] = (
+        json.loads(refs_path.read_text(encoding="utf-8")) if refs_path.is_file() else {}
+    )
     seeds_path = story / TAGS_DIR / "samples" / "seeds.json"
     sample_seeds = json.loads(seeds_path.read_text(encoding="utf-8")) if seeds_path.is_file() else {}
 
-    spoken = apply_heteronyms(apply_pronunciations(SAMPLE_TEXT, _load_pronunciations(story)))
+    spoken = _candidate_text({}, story)
     out_dir = story / VOICES_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp())
@@ -211,22 +225,29 @@ def build_clone_prompts(story: Path, seed: int | None = None) -> None:
             if not design or design.endswith(".pt"):
                 continue
             ref_wav = tmp / f"{speaker}.wav"
-            label = label_by_design.get(design)
+            # A voice can name its sample ("sample": "ron_D"). Without that, the sample is
+            # found by design string, which is ambiguous when two candidates share a design.
+            label = entry.get("sample") if isinstance(entry, dict) else None
+            if label is None:
+                label = label_by_design.get(design)
             sample = story / TAGS_DIR / "samples" / f"{label}.mp3"
             if label and sample.is_file():
                 AudioSegment.from_file(sample).export(ref_wav, format="wav")
                 source = f"sample {label}"
-                # The seed the sample was actually made with, from samples/seeds.json.
+                # The seed and text the sample was actually made with, from samples/seeds.json.
                 ref_seed = sample_seeds.get(label, {}).get("seed", voice_seed)
+                # The clone prompt needs the words spoken in the reference clip.
+                ref_text = _candidate_text(candidates[label], story)
             else:
+                ref_text = spoken
                 audio = asyncio.run(
-                    _synthesize(engine, spoken, design, voice_seed, f"voice {speaker!r}")
+                    _synthesize(engine, ref_text, design, voice_seed, f"voice {speaker!r}")
                 )
                 audio.export(ref_wav, format="wav")
                 source = "fresh synthesis"
                 ref_seed = voice_seed
             out = out_dir / f"{speaker}.pt"
-            engine.save_clone_prompt(str(ref_wav), spoken, str(out))
+            engine.save_clone_prompt(str(ref_wav), ref_text, str(out))
             rel = f"{VOICES_DIR}/{speaker}.pt"
             # Targeted replacement keeps voices.json's layout; the design must be unique.
             needle = f'"design": {json.dumps(design)}'
@@ -238,7 +259,7 @@ def build_clone_prompts(story: Path, seed: int | None = None) -> None:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     path.write_text(text, encoding="utf-8")
-    (out_dir / "references.json").write_text(
+    refs_path.write_text(
         json.dumps(references, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
     print(f"updated {path}")

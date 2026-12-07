@@ -65,10 +65,34 @@ def test_build_samples_records_each_seed(tmp_path, monkeypatch):
 
     assert engine.calls == [("male, low pitch", 11), ("female, high pitch", 42)]
     seeds = json.loads((story / "speaker_tags" / "samples" / "seeds.json").read_text())
+    spoken = cli._candidate_text({}, story)  # after respellings, as the model hears it
     assert seeds == {
-        "a": {"design": "male, low pitch", "seed": 11},
-        "b": {"design": "female, high pitch", "seed": 42},
+        "a": {"design": "male, low pitch", "seed": 11, "text": spoken},
+        "b": {"design": "female, high pitch", "seed": 42, "text": spoken},
     }
+
+
+def test_candidate_can_speak_its_own_text(tmp_path, monkeypatch):
+    story = tmp_path / "story"
+    (story / "speaker_tags").mkdir(parents=True)
+    (story / "speaker_tags" / "candidates.json").write_text(
+        json.dumps({
+            "engine": "omnivoice",
+            "candidates": {
+                "narr": {"design": "female, young adult", "seed": 1,
+                         "text": "Draconia Malfoy was eleven years old."},
+                "kid": {"design": "female, child", "seed": 2,
+                        "text": "I'm always kind. To people who deserve it."},
+            },
+        })
+    )
+    engine = _SeededEngine()
+    monkeypatch.setattr(cli, "get_engine", lambda name, **kw: engine)
+    cli.build_samples(story)
+
+    seeds = json.loads((story / "speaker_tags" / "samples" / "seeds.json").read_text())
+    assert seeds["narr"]["text"] == "Draconia Malfoy was eleven years old."
+    assert seeds["kid"]["text"] == "I'm always kind. To people who deserve it."
 
 
 def test_build_samples_without_any_seed_fails(tmp_path, monkeypatch):
