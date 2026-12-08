@@ -28,6 +28,7 @@ from audiobook_tts.engines.base import Engine
 from audiobook_tts.heteronyms import apply_heteronyms
 from audiobook_tts.speakers import strip_redundant_speaker_prefix, strip_speaker_label
 from audiobook_tts.metadata import chapter_title, chapter_track, write_tags
+from audiobook_tts.pacing import Pacing, apply_pacing
 from audiobook_tts.synthesis import synthesize
 from audiobook_tts.text import (
     apply_pronunciations,
@@ -67,6 +68,8 @@ async def build_chapter(
     engine: Engine | None = None,
     heteronyms: bool = False,
     speaker_emotions: dict[str, float] | None = None,
+    pacing: Pacing | None = None,
+    prose: str | None = None,
 ) -> None:
     """Synthesize a single chapter Markdown file to MP3.
 
@@ -86,6 +89,9 @@ async def build_chapter(
     *speaker_emotions* sets an emotion level per speaker, and a ``[[Name|0.8]]``
     tag overrides it for one passage. Only engines with ``supports_emotion``
     (Chatterbox) use either.
+
+    *pacing* adds pauses between sentences and paragraphs. It reads the real
+    paragraph breaks from *prose*, the untagged chapter (default: the file itself).
     """
     stem = path.stem
     out = out_dir / f"{stem}.mp3"
@@ -105,6 +111,8 @@ async def build_chapter(
         content, voice, pronunciations, speaker_voices, default_speaker, synth, heteronyms,
         speaker_emotions=speaker_emotions or {},
         supports_emotion=getattr(engine, "supports_emotion", False),
+        pacing=pacing,
+        prose=prose if prose is not None else content,
     )
 
     if audio is None or len(audio) == 0:
@@ -263,6 +271,8 @@ async def _build_audio(
     heteronyms: bool,
     speaker_emotions: dict[str, float],
     supports_emotion: bool,
+    pacing: Pacing | None = None,
+    prose: str = "",
 ) -> AudioSegment | None:
     """Synthesize a chapter paragraph by paragraph, with the pauses between.
 
@@ -273,6 +283,8 @@ async def _build_audio(
     utterances = plan_utterances(content, default_speaker)
     if not utterances:
         return None
+    if pacing is not None:
+        utterances = apply_pacing(utterances, prose, pacing)
     if not supports_emotion and (speaker_emotions or any(u.emotion is not None for u in utterances)):
         print("  note: this engine has no emotion control; the levels are ignored", file=sys.stderr)
 

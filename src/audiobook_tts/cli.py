@@ -6,6 +6,8 @@ Story folder layout (every path is relative to the story folder)::
     speaker_tags/chNN_*.md          prose with [[Speaker]] tags (--speakers)
     speaker_tags/voices.json        engine and one voice per speaker
     speaker_tags/pronunciations.json  optional respellings, e.g. {"read by": "reed by"}
+    speaker_tags/pacing.json        optional slower pacing, e.g.
+                                    {"sentence_pause_ms": 500, "paragraph_extra_ms": 1000}
     speaker_tags/candidates.json    optional voice candidates, for choosing by ear
     speaker_tags/samples/           optional sample clips, one per candidate
     voices/<Speaker>.pt             clone prompts (written by --clone-voices)
@@ -55,6 +57,7 @@ from audiobook_tts.chapters import chapter_files, select_chapter
 from audiobook_tts.engines import get_engine
 from audiobook_tts.engines.chatterbox import DEFAULT_VOICES
 from audiobook_tts.heteronyms import apply_heteronyms
+from audiobook_tts.pacing import Pacing
 from audiobook_tts.text import apply_pronunciations, parse_emotion
 
 NARRATOR = "Narrator"
@@ -141,6 +144,13 @@ def _load_pronunciations(story: Path) -> dict[str, str]:
         return {}
     data = json.loads(path.read_text(encoding="utf-8"))
     return {str(k): str(v) for k, v in data.items()}
+
+
+def _load_pacing(story: Path) -> Pacing | None:
+    path = story / TAGS_DIR / "pacing.json"
+    if not path.is_file():
+        return None
+    return Pacing(**json.loads(path.read_text(encoding="utf-8")))
 
 
 def _design_and_seed(entry: object, default_seed: int | None) -> tuple[str, int | None]:
@@ -370,6 +380,7 @@ async def build_story(
     narrator_voice = voice or voices[NARRATOR]
     pronunciations = _load_pronunciations(story)
     emotions = _load_emotions(story)
+    pacing = _load_pacing(story)
 
     if speakers:
         chapters_dir = story / TAGS_DIR
@@ -415,6 +426,7 @@ async def build_story(
     failed: list[str] = []
     for path in chapters:
         try:
+            prose_path = story / PROSE_DIR / path.name
             await build_chapter(
                 path,
                 out_dir,
@@ -425,6 +437,8 @@ async def build_story(
                 engine=engine,
                 heteronyms=heteronyms,
                 speaker_emotions=emotions,
+                pacing=pacing,
+                prose=prose_path.read_text(encoding="utf-8") if prose_path.is_file() else None,
                 cover_image=cover,
                 force=force,
                 album=album,
