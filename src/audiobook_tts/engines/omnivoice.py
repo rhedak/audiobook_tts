@@ -28,6 +28,7 @@ OMNIVOICE_SAMPLE_RATE = 24_000
 class OmniVoiceEngine(LocalEngine):
     name = "omnivoice"
     default_voice = ""
+    supports_speed = True
 
     def __init__(
         self,
@@ -91,7 +92,10 @@ class OmniVoiceEngine(LocalEngine):
         torch.manual_seed(seed)
         return self._generate(text, voice)
 
-    def _generate(self, text: str, voice: str) -> AudioSegment:
+    async def synthesize(self, text: str, voice: str, speed: float | None = None) -> AudioSegment:
+        return await asyncio.to_thread(self._generate, text, voice, speed)
+
+    def _generate(self, text: str, voice: str, speed: float | None = None) -> AudioSegment:
         model = self._load()
         kwargs: dict[str, object] = {}
         if self.num_step is not None:
@@ -102,5 +106,7 @@ class OmniVoiceEngine(LocalEngine):
             kwargs["voice_clone_prompt"] = self._clone_prompt(str(Path(voice).expanduser()))
         else:
             kwargs["instruct"] = voice
+        if speed is not None:
+            kwargs["speed"] = speed
         audio = model.generate(text=text, **kwargs)
         return pcm_to_segment(audio[0], OMNIVOICE_SAMPLE_RATE)

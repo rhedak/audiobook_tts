@@ -28,7 +28,6 @@ from audiobook_tts.engines.base import Engine
 from audiobook_tts.heteronyms import apply_heteronyms
 from audiobook_tts.speakers import strip_redundant_speaker_prefix, strip_speaker_label
 from audiobook_tts.metadata import chapter_title, chapter_track, write_tags
-from audiobook_tts.pacing import Pacing, apply_pacing
 from audiobook_tts.synthesis import synthesize
 from audiobook_tts.text import (
     apply_pronunciations,
@@ -37,6 +36,7 @@ from audiobook_tts.text import (
     parse_blocks,
     parse_tag,
 )
+from audiobook_tts.pacing import Pacing, apply_pacing
 
 # Silence before a paragraph, by the blank source lines before it: one is a
 # normal paragraph break, two or more is a longer break (3 is the cap).
@@ -69,7 +69,6 @@ async def build_chapter(
     heteronyms: bool = False,
     speaker_emotions: dict[str, float] | None = None,
     pacing: Pacing | None = None,
-    prose: str | None = None,
 ) -> None:
     """Synthesize a single chapter Markdown file to MP3.
 
@@ -90,8 +89,8 @@ async def build_chapter(
     tag overrides it for one passage. Only engines with ``supports_emotion``
     (Chatterbox) use either.
 
-    *pacing* adds pauses between sentences and paragraphs. It reads the real
-    paragraph breaks from *prose*, the untagged chapter (default: the file itself).
+    *pacing* sets the speed of the opening lines, for engines with
+    ``supports_speed`` (OmniVoice).
     """
     stem = path.stem
     out = out_dir / f"{stem}.mp3"
@@ -112,7 +111,7 @@ async def build_chapter(
         speaker_emotions=speaker_emotions or {},
         supports_emotion=getattr(engine, "supports_emotion", False),
         pacing=pacing,
-        prose=prose if prose is not None else content,
+        supports_speed=getattr(engine, "supports_speed", False),
     )
 
     if audio is None or len(audio) == 0:
@@ -170,6 +169,8 @@ class Utterance:
     pause_before_ms: int
     #: Level set by the passage's tag (``[[Name|0.8]]``), else None.
     emotion: float | None = None
+    #: Speed factor for this line, else the engine's normal speed.
+    speed: float | None = None
 
 
 NARRATOR_SPEAKER = "Narrator"
@@ -272,7 +273,7 @@ async def _build_audio(
     speaker_emotions: dict[str, float],
     supports_emotion: bool,
     pacing: Pacing | None = None,
-    prose: str = "",
+    supports_speed: bool = False,
 ) -> AudioSegment | None:
     """Synthesize a chapter paragraph by paragraph, with the pauses between.
 
@@ -284,7 +285,9 @@ async def _build_audio(
     if not utterances:
         return None
     if pacing is not None:
-        utterances = apply_pacing(utterances, prose, pacing)
+        utterances = apply_pacing(utterances, pacing)
+        if not supports_speed:
+            print("  note: this engine has no speed control; pacing is ignored", file=sys.stderr)
     if not supports_emotion and (speaker_emotions or any(u.emotion is not None for u in utterances)):
         print("  note: this engine has no emotion control; the levels are ignored", file=sys.stderr)
 
@@ -301,6 +304,8 @@ async def _build_audio(
         if level is None:
             level = speaker_emotions.get(utt.speaker if mapped else default_speaker or NARRATOR_SPEAKER)
         options = {"emotion": level} if supports_emotion and level is not None else {}
+        if supports_speed and utt.speed is not None:
+            options["speed"] = utt.speed
         audio += await synth(_prepare(utt.text, pronunciations, heteronyms), seg_voice, **options)
     return audio if len(audio) > 0 else None
 

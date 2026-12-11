@@ -6,8 +6,8 @@ Story folder layout (every path is relative to the story folder)::
     speaker_tags/chNN_*.md          prose with [[Speaker]] tags (--speakers)
     speaker_tags/voices.json        engine and one voice per speaker
     speaker_tags/pronunciations.json  optional respellings, e.g. {"read by": "reed by"}
-    speaker_tags/pacing.json        optional slower pacing, e.g.
-                                    {"sentence_pause_ms": 500, "paragraph_extra_ms": 1000}
+    speaker_tags/pacing.json        optional speed of the opening lines,
+                                    e.g. {"opening_speeds": [0.85, 0.7]}
     speaker_tags/candidates.json    optional voice candidates, for choosing by ear
     speaker_tags/samples/           optional sample clips, one per candidate
     voices/<Speaker>.pt             clone prompts (written by --clone-voices)
@@ -426,7 +426,6 @@ async def build_story(
     failed: list[str] = []
     for path in chapters:
         try:
-            prose_path = story / PROSE_DIR / path.name
             await build_chapter(
                 path,
                 out_dir,
@@ -438,7 +437,6 @@ async def build_story(
                 heteronyms=heteronyms,
                 speaker_emotions=emotions,
                 pacing=pacing,
-                prose=prose_path.read_text(encoding="utf-8") if prose_path.is_file() else None,
                 cover_image=cover,
                 force=force,
                 album=album,

@@ -46,6 +46,8 @@ class Engine(ABC):
     default_voice: str
     #: Whether ``synthesize`` takes an ``emotion`` level.
     supports_emotion: bool = False
+    #: Whether ``synthesize`` takes a ``speed`` factor.
+    supports_speed: bool = False
 
     @abstractmethod
     async def synthesize(self, text: str, voice: str) -> AudioSegment:
